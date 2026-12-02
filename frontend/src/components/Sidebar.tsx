@@ -8,6 +8,8 @@ import {
   Key,
   ShieldCheck,
   FlaskConical,
+  FileCode2,
+  BarChart3,
   Radio,
 } from 'lucide-react';
 
@@ -18,8 +20,10 @@ export type PageId =
   | 'approvals'
   | 'audit'
   | 'permissions'
+  | 'policy'
   | 'evaluate'
-  | 'pentest';
+  | 'pentest'
+  | 'benchmark';
 
 interface SidebarProps {
   currentPage: PageId;
@@ -66,8 +70,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     { id: 'audit', label: 'Audit Log', icon: <FileText size={16} /> },
     { id: 'permissions', label: 'Permissions', icon: <Key size={16} />, section: 'Configure' },
+    { id: 'policy', label: 'Policy Studio', icon: <FileCode2 size={16} /> },
     { id: 'evaluate', label: 'Evaluate Action', icon: <ShieldCheck size={16} />, section: 'Tools' },
     { id: 'pentest', label: 'Pentest Lab', icon: <FlaskConical size={16} /> },
+    { id: 'benchmark', label: 'Benchmark', icon: <BarChart3 size={16} />, section: 'Research' },
   ];
 
   return (

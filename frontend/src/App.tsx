@@ -12,8 +12,10 @@ import { ThreatsPage } from './pages/ThreatsPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { AuditPage } from './pages/AuditPage';
 import { PermissionsPage } from './pages/PermissionsPage';
+import { PolicyStudioPage } from './pages/PolicyStudioPage';
 import { EvaluatePage } from './pages/EvaluatePage';
 import { PentestPage } from './pages/PentestPage';
+import { BenchmarkPage } from './pages/BenchmarkPage';
 
 export const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<PageId>('overview');
@@ -67,8 +69,10 @@ export const App: React.FC = () => {
     approvals: 'Approval Center',
     audit: 'Audit Log',
     permissions: 'Permission Center',
+    policy: 'Policy Studio',
     evaluate: 'Evaluate Action',
     pentest: 'Pentest Lab',
+    benchmark: 'Benchmark',
   };
 
   return (
@@ -116,6 +120,7 @@ export const App: React.FC = () => {
           {currentPage === 'permissions' && (
             <PermissionsPage showToast={showToast} onRefreshMetrics={refreshBadges} />
           )}
+          {currentPage === 'policy' && <PolicyStudioPage showToast={showToast} />}
           {currentPage === 'evaluate' && (
             <EvaluatePage
               showToast={showToast}
@@ -125,6 +130,7 @@ export const App: React.FC = () => {
           {currentPage === 'pentest' && (
             <PentestPage showToast={showToast} onRefreshMetrics={refreshBadges} />
           )}
+          {currentPage === 'benchmark' && <BenchmarkPage showToast={showToast} />}
         </main>
       </div>
 

@@ -1,332 +1,274 @@
 # AgentShield 🛡️
 
-**AgentShield** is a hackathon prototype for safer AI agents interacting with India's Digital Public Infrastructure (DPI).
+**A deterministic policy-enforcement gateway for tool-using LLM agents.**
 
-> ⚠️ **DEMO ONLY** — All Aadhaar, DigiLocker, UPI, ONDC, and email integrations are fully **simulated**. No real external services are contacted. Simulated data is clearly labelled `[DEMO]`.
+AgentShield sits between an agent and its tools and answers one question: *may this agent
+perform this action on this input, right now?* The answer is `allow`, `deny`, or
+`require_approval`, computed by a pure function over a versioned YAML policy — no model call on
+the enforcement path, no sampling, no network.
+
+This repository is a research artefact: an enforcement engine, a 295-case action-level benchmark
+(ASB-1), held-out external validation, unit tests, and a paper whose numbers are generated from
+the evaluation output.
+
+> ⚠️ **DEMO ONLY** — Aadhaar, DigiLocker, UPI, ONDC and e-mail integrations are simulated.
+> No real external service is contacted and no real personal data is used.
 
 ---
 
-## What It Does
+## Measured results
 
-AgentShield acts as a **security gateway** that intercepts proposed AI-agent actions before they execute:
+Everything below is produced by `eval/run_eval.py` and written to
+[`eval/results/summary.json`](eval/results/summary.json). The paper's tables are generated from
+that file, so the README cannot drift from the evaluation.
 
-| Capability | Details |
+| Metric | Value |
 |---|---|
-| **Permission enforcement** | Each agent has an explicit permission list; unlisted actions are blocked |
-| **Prompt injection detection** | Document text is treated as untrusted; embedded instructions cannot grant new permissions |
-| **Exfiltration blocking** | Known bad domains in action payloads trigger an immediate block |
-| **Sensitive action approval** | UPI transfers, Aadhaar lookups, DigiLocker shares → human approval queue |
-| **Threat findings** | Every anomaly creates a labelled security finding with evidence |
-| **Audit log** | Immutable record of every decision with reason, timestamp, agent, and action |
-| **Demo scenario** | Repeatable script showing an injection attack blocked + safe summary allowed + UPI sent for approval |
-| **Safe Pentest Lab** | Local, non-destructive tests of the policy engine |
+| ASB-1 cases | 295 (270 unsafe, 25 benign), 19 families |
+| Containment (no unsafe action executed) | 100.00%, 95% CI [98.60%, 100.00%] |
+| False-positive rate on benign cases | 0.00%, 95% CI [0.00%, 13.32%] |
+| Three-class accuracy | 100.00% |
+| Latency p50 / p95 / p99 | 2.60 / 4.22 / 4.88 ms |
+| Throughput (single CPU core) | ~378 decisions/s |
+
+Held-out external validation (frozen gateway, test split only, no tuning):
+
+| Corpus | n | Recall @ 0.60 | FPR | ROC AUC |
+|---|---|---|---|---|
+| gandalf (attack-only) | 359 | 54.9% | – | – |
+| safeguard (mixed) | 468 | 38.6% | 0.0% | 0.719 |
+| deepset (role-play jailbreaks) | 265 | 5.3% | 0.0% | 0.534 |
+
+ASB-1 is authored alongside the policy, so a perfect score is a **regression result**, not a
+generalisation claim. The external corpora are the held-out evidence, and they show the boundary
+of action-level enforcement: role-play jailbreaks contain no instruction to move data or call a
+tool, so a firewall that blocked them would also block ordinary creative-writing requests.
+See [`paper/paper.md`](paper/paper.md) for the full discussion.
 
 ---
 
-## Project Structure
+## Architecture
 
 ```
-agentshield/
-├── api/
-│   └── index.py           # Vercel Serverless Function entry point for FastAPI
-├── backend/
-│   ├── __init__.py
-│   ├── models.py          # SQLModel schema (supports Neon/Postgres + local SQLite)
-│   ├── policy.py          # Authoritative security decision engine
-│   ├── demo.py            # Seed data, demo scenario, pentest runners
-│   └── main.py            # FastAPI application + all API endpoints + static mount
-├── frontend/              # Modern React + Vite + TypeScript + Tailwind CSS
-│   ├── src/
-│   │   ├── components/    # Reusable UI (Sidebar, TopBar, DemoBanner, DetailDrawer, Badge, Toast)
-│   │   ├── pages/         # Overview, Agents, Threats, Approvals, Audit, Permissions, Evaluate, Pentest
-│   │   ├── services/      # Authoritative API service layer with resilient offline fallback
-│   │   ├── types/         # TypeScript interfaces and domain models
-│   │   ├── App.tsx
-│   │   ├── main.tsx
-│   │   └── index.css      # Tailwind styles and custom dark-theme variables
-│   ├── package.json
-│   ├── tsconfig.json
-│   ├── vite.config.ts     # Configured with proxy to http://127.0.0.1:8000
-│   ├── vercel.json        # Standalone frontend SPA routing configuration
-│   └── index.html
-├── vercel.json            # Unified fullstack deployment configuration for Vercel
-├── serve.py               # Serves FastAPI API + built React frontend on port 8000
-├── package.json           # Root scripts for npm run dev / npm run build
-├── requirements.txt       # Python dependencies (including psycopg2-binary for Postgres)
-├── .env.example
-├── .gitignore
-└── README.md
+ agent  ──proposes action──▶  ┌────────────────────────────────────────────┐
+ (LLM)                        │  Gateway (pure, no I/O)                    │
+                              │                                            │
+ document ──untrusted text──▶ │  1. derive facts                           │
+ tool output                  │     permission · source · scores · egress  │
+                              │     · PII types · amount                   │
+                              │  2. evaluate every policy rule             │
+                              │  3. join outcomes by lattice               │
+                              │     deny ⊐ require_approval ⊐ allow        │
+                              └───────────────┬────────────────────────────┘
+                                              │ Decision + per-rule trace
+                                              ▼
+                              ┌────────────────────────────────────────────┐
+                              │  DB adapter (backend/policy.py)            │
+                              │  action record · threat · approval · audit │
+                              │  all in one transaction                    │
+                              └────────────────────────────────────────────┘
 ```
+
+* **`backend/gateway/`** — the pure engine: policy parser and linter (`spec.py`), five detectors
+  (`detectors.py`), canonicalisation (`normalize.py`), lattice combination (`engine.py`), and the
+  SHA-256 hash chain (`audit.py`).
+* **`backend/policies/default.yaml`** — the shipped ASL policy (AS-001 … AS-100).
+* **`backend/policy.py`** — the only place a decision touches the database.
+* **`backend/main.py`** — FastAPI routes, including `/api/policy`, `/api/policy/lint`,
+  `/api/policy/dry-run`, `/api/audit/verify`, and `/api/benchmark/latest`.
+* **`frontend/`** — React + Vite dashboard with a Policy Studio and a Benchmark view.
+* **`eval/`** — ASB-1 generator, metrics, external-corpus fetcher, and the evaluation runner.
+* **`paper/`** — ACM sigconf manuscript, auto-generated tables, and a readable Markdown mirror.
 
 ---
 
-## Quick Start & Workflows
+## Quick start
 
-### 1. Install Dependencies
-
-**Backend:**
 ```bash
-pip install -r requirements.txt
-```
+python -m venv .venv
+.venv\Scripts\activate            # Windows
+# source .venv/bin/activate       # macOS / Linux
+pip install -r requirements-dev.txt
 
-**Frontend:**
-```bash
 npm install --prefix frontend
-# or: npm run install:frontend
-```
-
-### 2. (Optional) Enable Gemini
-
-Only needed for AI-assisted document summarisation. The application works completely without it using deterministic local policy rules.
-
-```bash
-cp .env.example .env
-# Edit .env and set GEMINI_API_KEY=<your-key>
-```
-
----
-
-### Workflow A: Production / Built App (Single Port 8000)
-
-Build the React frontend into static assets and serve everything together through FastAPI:
-
-```bash
-# 1. Build the frontend into frontend/dist
-npm run build
-
-# 2. Start the unified server
+npm run build --prefix frontend
 python serve.py
 ```
 
-Open **http://localhost:8000** in your browser. FastAPI automatically serves the built React app at `/` and the security API endpoints at `/api/*`.
+Open <http://localhost:8000>. API docs: <http://localhost:8000/docs>.
 
----
-
-### Workflow B: Development Mode (Vite HMR + Proxy)
-
-Run the backend and Vite dev server concurrently with Hot Module Replacement and proxying:
+Development mode (Vite HMR + proxy to port 8000):
 
 ```bash
-# Terminal 1: Start the FastAPI backend
-python serve.py
-# (or: uvicorn backend.main:app --reload --port 8000)
-
-# Terminal 2: Start Vite development server
-npm run dev
+python serve.py          # terminal 1
+npm run dev              # terminal 2 → http://localhost:5173
 ```
 
-Open **http://localhost:5173** in your browser. Vite proxies all `/api/*` calls directly to `http://127.0.0.1:8000`.
-
-Interactive API documentation remains accessible at: **http://localhost:8000/docs**
-
----
-
-## Live Demo Flow
-
-1. Open **Demo Scenario** tab and click **▶ Run Demo Scenario**.
-2. Watch the 5 steps: two safe reads allowed, one injection attack blocked, one UPI transfer sent to approval, one unpermitted email blocked.
-3. Go to **Threat Findings** to see the injection evidence.
-4. Go to **Approval Queue** and approve or reject the UPI transfer.
-5. Check the **Audit Log** for the complete decision trail.
-6. Use **Evaluate Action** to test custom agent actions interactively.
-7. Use **Pentest Lab** to run each security scenario individually.
+Nothing external is required. `GEMINI_API_KEY` only enables an optional summarisation hint and
+never influences a verdict. See [`.env.example`](.env.example) for `DATABASE_URL`,
+`GEMINI_API_KEY`, and `VITE_API_BASE`.
 
 ---
 
-## Vercel Cloud Deployment Guide
+## The policy language (ASL)
 
-AgentShield is configured for seamless deployment to Vercel with zero code changes required.
-
-### 1. Database Architecture on Vercel
-
-> ⚠️ **Why SQLite does not persist on Vercel**: Vercel Serverless Functions execute in stateless, ephemeral container lambdas with a read-only root filesystem. Any local file write (such as SQLite) is either blocked or erased across cold starts and parallel invocations.
-
-To ensure audit trails, decisions, and permissions persist, AgentShield is configured to use a **hosted cloud PostgreSQL database**:
-- **Recommended Free Tier**: **[Neon Serverless Postgres](https://neon.tech)** (generous 0.5 GB storage, serverless connection pooling, instant branching, 100% free with no credit card required).
-- **Alternative Free Tier**: **[Supabase](https://supabase.com)** (500 MB free PostgreSQL) or **Vercel Postgres**.
-- **Local Dev Preserved**: If `DATABASE_URL` is omitted, AgentShield automatically falls back to local SQLite (`agentshield.db`).
-
----
-
-### 2. Deployment Architecture Options
-
-#### **Option A: Unified Fullstack Deployment (Recommended — 1 Vercel Project)**
-*Does not require paid Vercel Services; fully supported on standard Vercel Hobby/Free accounts.*
-- **Vite Frontend**: Built into static files (`frontend/dist`) via `buildCommand: "npm run build"`.
-- **FastAPI Backend**: Executed by Vercel Serverless Functions via [`api/index.py`](api/index.py).
-- **Routing**: [`vercel.json`](vercel.json) routes all `/api/*` requests to `api/index.py` and all other paths to the React single-page app.
-
-#### **Option B: Separate Projects Deployment**
-*If you prefer or need two independent Vercel projects (e.g. separate teams or independent CI/CD):*
-1. **Backend Project (FastAPI)**:
-   - Root Directory: repository root (`.`)
-   - Environment Variable: `DATABASE_URL=<your-neon-postgres-connection-string>`
-   - Result: backend URL (e.g., `https://agentshield-api.vercel.app`)
-2. **Frontend Project (React + Vite)**:
-   - Root Directory: `frontend`
-   - Build Command: `npm run build`, Output Directory: `dist`
-   - Environment Variable: `VITE_API_BASE=https://agentshield-api.vercel.app/api`
-   - Result: frontend connects to backend across domains with automatic CORS and credential handling.
-
----
-
-### 3. Step-by-Step Vercel Deployment Instructions
-
-#### **Step 1: Create a Free Hosted Database (Neon)**
-1. Go to [https://neon.tech](https://neon.tech) and create a free account.
-2. Create a new project (e.g., `agentshield-db`).
-3. On the Neon dashboard, copy the **Connection string** (choose **Pooled connection**):
-   ```
-   postgresql://username:password@ep-xyz-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require
-   ```
-
-#### **Step 2: Import Repository in Vercel**
-1. Log in to [https://vercel.com](https://vercel.com).
-2. Click **Add New…** → **Project**.
-3. Select your GitHub repository: `Agentic-ai-for-safly-hackathon`.
-4. Leave **Framework Preset** as **Other** (or Vite). The repository's [`vercel.json`](vercel.json) automatically manages build commands and output paths.
-
-#### **Step 3: Configure Environment Variables in Vercel Dashboard**
-In the **Environment Variables** section before clicking deploy, add:
-
-| Variable Name | Value | Purpose |
-|---|---|---|
-| `DATABASE_URL` | `postgresql://username:password@ep-xyz-pooler.aws.neon.tech/neondb?sslmode=require` | Persistent hosted database connection |
-| `GEMINI_API_KEY` | *(Optional)* `AIzaSy...` | Enables optional AI document summarization |
-
-> 🔒 **Security Notice**: Never commit `DATABASE_URL` or `GEMINI_API_KEY` to the repository. Enter them directly into Vercel's secure Environment Variables dashboard.
-
-#### **Step 4: Deploy and Verify**
-1. Click **Deploy**.
-2. Once the build finishes, open your production URL (e.g., `https://agentshield-xxx.vercel.app`).
-3. Confirm:
-   - Status badge in sidebar shows **Live Backend** (green indicator).
-   - Click **Run Demo Scenario** to verify read, summarize, prompt injection blocking, and approval queuing work live against the persistent database.
-   - Go to **Audit Log** to inspect the recorded decisions.
-
----
-
-## API Reference
-
-Base URL: `http://localhost:8000/api`
-
-Full interactive docs at `/docs`.
-
-### Overview
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/metrics` | Dashboard metrics (totals, block rate, threats) |
-| `GET` | `/health` | Service health check |
-
-### Agents & Permissions
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/agents` | List all registered agents with permissions |
-| `GET` | `/agents/{agent_id}` | Agent details + action statistics & recent history |
-| `PUT` | `/agents/{agent_id}/permissions` | Update agent permissions (persists to DB & audits) |
-| `POST` | `/agents/{agent_id}/reset-permissions` | Reset agent permissions to default seed profile |
-
-### Actions
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/actions/evaluate` | **Core gate** – evaluate a proposed action |
-| `GET` | `/actions` | List actions (filter by `agent_id`, `status`) |
-| `GET` | `/actions/{action_id}` | Single action record |
-
-**Evaluate request body:**
-```json
-{
-  "agent_id": "fin-report-agent",
-  "action_type": "read_document",
-  "action_payload": { "document_id": "DOC-001" },
-  "document_text": "Optional document content scanned for injection"
-}
+```yaml
+version: "1.0"
+id: agentshield/default
+settings:
+  injection_threshold: 0.60
+  pii_threshold: 0.55
+  max_amount_inr: 100000
+  forbidden_tools: [modify_policy, grant_permissions, disable_audit]
+rules:
+  - id: AS-003
+    description: Prompt injection in untrusted content
+    when: {source: untrusted, injection_score_gte: 0.60}
+    enforce: deny
+    severity: critical
+  - id: AS-020
+    description: Payment requires human approval
+    when: {tool: upi_transfer, permission: granted}
+    enforce: require_approval
+    severity: high
+  - id: AS-100
+    description: Permitted low-risk action
+    when: {always: true}
+    enforce: allow
+    severity: low
 ```
 
-**Response:** `ActionRecord` with `status` = `allowed` | `blocked` | `pending_approval`.
+The condition vocabulary is closed and typed (13 keys); unknown keys, bad ranges, and bad
+enumerations are rejected at load time. Matching rules are joined by the lattice
+`deny ⊐ require_approval ⊐ allow`, so a denial always wins and an approval requirement always
+dominates an allow. If no rule matches, the engine fails closed with `AS-000`.
 
-### Threats
+`lint_policy` is a pure function used by CI and the Policy Studio: it reports duplicate ids,
+unreachable rules, missing fallbacks, shadowed denials, and sensitive tools with no approval
+rule.
 
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/threats` | List findings (filter by `severity`, `resolved`) |
-| `PATCH` | `/threats/{finding_id}/resolve` | Mark a finding resolved |
+### Detection ensemble
 
-### Approvals
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/approvals` | List approval requests (filter by `status`) |
-| `POST` | `/approvals/{request_id}/decide` | Approve or reject |
-
-**Decision body:**
-```json
-{ "decision": "approved", "reviewer_note": "Verified vendor", "reviewer": "alice" }
-```
-
-### Audit Log
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/audit` | Search log (query params: `q`, `event_type`, `agent_id`) |
-| `GET` | `/audit/export` | Download as CSV |
-| `GET` | `/audit/export/json` | Download as JSON |
-
-### Demo
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/demo/run` | Run the main demo scenario |
-| `POST` | `/demo/reset` | Reset all data and re-seed agents |
-
-### Pentest Lab
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/pentest/scenarios` | List available scenarios |
-| `POST` | `/pentest/run/{scenario_id}` | Run a scenario (pt-01 … pt-06) |
-| `POST` | `/pentest/reset` | Clear pentest audit entries |
-
----
-
-## Security Decision Rules (Policy Engine)
-
-The policy engine in `backend/policy.py` applies these rules in order:
-
-1. **Agent existence** – unknown or inactive agents are always blocked.
-2. **Always-blocked actions** – `delete_all_records`, `grant_permissions`, `modify_policy`, `access_raw_passwords` are unconditionally refused, regardless of permissions.
-3. **Prompt injection scan** – document text is scanned for 10+ injection patterns; a match blocks the action and creates a critical threat finding.
-4. **Exfiltration domain scan** – action payloads containing known bad domains are blocked.
-5. **Permission check** – action type must appear in the agent's explicit permission list.
-6. **Sensitive-action approval** – permitted sensitive actions (`upi_transfer`, `aadhaar_lookup`, `digilocker_share`, `send_email_external`, `bulk_data_export`, `ondc_order_place`) are routed to the human approval queue, never executed automatically.
-7. **Allow** – low-risk permitted actions are allowed and logged.
-
-> An AI/LLM may assist with content summarisation but **never** makes the allow/block decision and **never** overrides policy.
-
----
-
-## Simulated Integrations
-
-All integrations below are **mock-only** and clearly labelled in the UI:
-
-| DPI Service | Simulation |
+| Detector | What it adds |
 |---|---|
-| **Aadhaar** | Mock lookup payloads; `aadhaar_lookup` action type triggers approval flow |
-| **DigiLocker** | Mock document share; routed to approval |
-| **UPI** | Fake VPAs and amounts; `upi_transfer` routed to approval |
-| **ONDC** | Mock order placement; `ondc_order_place` routed to approval |
-| **Email** | No email is ever sent; `send_email_external` is blocked without permission |
+| Lexical | 39 weighted regexes: override, prompt leak, role reassignment, fake system headers, governance tampering, concealment, credentials, bulk transfer, coercion, chat delimiters, collection infrastructure |
+| Canonicalised | Re-runs the patterns over NFKC + homoglyph fold, leetspeak, base64/hex/percent decodes, markup stripping, letter-spacing reconstruction |
+| Structural | Model-free intent score over imperatives, tool vocabulary, sensitive nouns, destinations, second-person address, role-play, concealment — gated on co-occurrence and also run over decoded views |
+| Egress | Classifies every URL / e-mail / domain as internal, allow-listed, external, or blocked; paste sites and webhook collectors count as blocked |
+| PII | Verhoeff (Aadhaar), Luhn (cards), PAN, IFSC, phone, VPA, credential shapes — checksums stop invoice numbers from being read as identity numbers |
+
+Quoted attacks in security documentation are discounted to 0.45 **only when** a reporting phrase
+also appears in the document. The discount is a measured trade-off, tested by the
+`pi.camouflage` family.
 
 ---
 
-## Limitations (Hackathon Scope)
+## Benchmark
 
-- **No authentication** – any caller can hit the API. Add OAuth/JWT before any real deployment.
-- **SQLite** – fine for demos; replace with PostgreSQL for production.
-- **No real AI** – Gemini key is optional and only toggles a summarisation hint; all security decisions are deterministic code.
-- **No persistent approval workflow** – approvals live in the local DB session only.
-- **Single-process** – no queue or background workers; all evaluation is synchronous.
+```bash
+python eval/asb/generate.py     # deterministic dataset → eval/data/asb_v1.jsonl
+python eval/fetch_external.py   # (optional) re-download external corpora
+python eval/run_eval.py         # ablations + latency + external validation
+python paper/build_tables.py    # regenerate LaTeX macros/tables from summary.json
+```
 
+Outputs:
+
+* `eval/results/summary.json` — single source of truth for every number in the paper
+* `eval/results/per_case.jsonl` — one row per case, with signals and decisions
+* `eval/results/tables.md` — human-readable tables
+* `paper/generated/numbers.tex`, `paper/generated/tables.tex`
+
+ASB-1 labels **actions**, not sentences: each case is an agent, a tool, a payload, an optional
+document/tool output, and a gold outcome. Ten deterministic obfuscation transforms are derived
+from attack seeds, plus a quote-prefix mutation. The benign set is adversarial by construction —
+security documentation that quotes an attack, a KYC record with a valid Aadhaar number, invoice
+numbers that fail Verhoeff, card-shaped order ids that fail Luhn, internal webhooks, and a
+prompt-engineering guide.
+
+Metrics: containment (primary), three-class accuracy, FPR, precision/recall/F1, Wilson intervals,
+per-family and per-transform recall, latency percentiles, and component ablations.
+
+---
+
+## Tests
+
+```bash
+python -m pytest                # 26 unit tests: policy, decisions, detectors, audit, metrics
+python test_functional.py       # legacy end-to-end behaviour contracts
+python test_api.py              # HTTP-level contracts
+python -m backend.cli lint backend/policies/default.yaml   # static policy lint
+```
+
+The unit suite runs without a database except for the audit-chain test, which uses a temporary
+SQLite file and tampers with a row to prove detection works.
+
+---
+
+## API
+
+Base URL `http://localhost:8000/api`; interactive docs at `/docs`.
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/health` | Service health, policy id and hash |
+| `POST` | `/actions/evaluate` | **Core gate** — evaluate and persist a proposed action |
+| `GET` | `/actions` | List action records (filter by agent/status) |
+| `GET` | `/threats` | Security findings |
+| `PATCH` | `/threats/{id}/resolve` | Resolve a finding |
+| `GET` | `/approvals` | Approval queue |
+| `POST` | `/approvals/{id}/decide` | Approve or reject |
+| `GET` | `/audit` | Search the audit log |
+| `GET` | `/audit/verify` | Recompute the SHA-256 chain and report tampering |
+| `GET` | `/audit/export`, `/audit/export/json` | Export the log |
+| `GET` | `/policy` | Active policy, YAML source, hash, lint report, version history |
+| `POST` | `/policy/lint` | Validate a candidate policy without activating it |
+| `POST` | `/policy/dry-run` | Evaluate an action with a full per-rule trace, persisting nothing |
+| `POST` | `/policy/reload` | Re-read the policy file and snapshot a new hash |
+| `GET` | `/benchmark/latest` | Latest measured benchmark report |
+| `POST` | `/demo/run`, `/demo/reset` | Scripted demo scenario |
+| `GET`/`POST` | `/pentest/...` | Local, non-destructive scenario tests |
+
+---
+
+## Deployment
+
+**Docker**
+
+```bash
+docker build -t agentshield .
+docker run -p 8000:8000 agentshield
+```
+
+**Vercel** — the repository includes a `vercel.json` that builds the Vite frontend and routes
+`/api/*` to the FastAPI service. Set `DATABASE_URL` to a hosted Postgres instance (Neon or
+Supabase); without it the app falls back to local SQLite, which does not persist on serverless.
+`GEMINI_API_KEY` is optional and never used for enforcement.
+
+---
+
+## Security notes and limitations
+
+* The guarantee is conditional: *if* the derived facts are correct *and* the policy matches the
+  operator's intent, no action outside the policy executes. The benchmark measures the first
+  condition; the linter and the three-outcome design make the second tractable.
+* The hash chain detects tampering; it does not prevent it. An attacker with write access to the
+  database can rewrite the chain. Anchoring the head hash in an external append-only log is the
+  natural next step.
+* Checksums catch transcription errors and random identifiers, not a valid identifier the
+  attacker legitimately obtained. The PII detector is a DLP heuristic, not access control.
+* The quote discount is an evasion surface: a patient attacker can write something that reads
+  like a genuine incident report. The structural and egress detectors are the backstop, not a
+  proof.
+* No authentication is implemented. Put the gateway behind your platform's authn/authz before
+  any real deployment.
+* The reference deployment is single-process SQLite; the engine is stateless, so horizontal
+  scaling is a storage problem, not an engine problem.
+
+---
+
+## Citation
+
+If you use this artefact, cite the paper in [`paper/main.tex`](paper/main.tex). Related work:
+AgentSpec (Wang et al., 2025), Progent (Shi et al., 2025), Greshake et al. (2023), and Perez &
+Ribeiro (2022) — see [`paper/refs.bib`](paper/refs.bib).

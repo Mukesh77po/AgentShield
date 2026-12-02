@@ -28,6 +28,7 @@ from .models import (
     engine,
 )
 from .policy import evaluate_action
+from .gateway.audit import append_audit
 
 
 # ---------------------------------------------------------------------------
@@ -336,15 +337,14 @@ def _pentest_passed(scenario_id: str, actual_status: ActionStatus) -> bool:
 
 
 def _audit_pt(session: Session, scenario_id: str, record: ActionRecord) -> None:
-    entry = AuditLog(
-        log_id=str(uuid.uuid4()),
+    append_audit(
+        session,
         event_type="pentest_run",
         agent_id=record.agent_id,
         action_id=record.action_id,
         details=f"Pentest scenario '{scenario_id}' executed. Result: {record.status}.",
-        extra=json.dumps({"scenario_id": scenario_id, "pass": _pentest_passed(scenario_id, record.status)}),
+        metadata={"scenario_id": scenario_id, "pass": _pentest_passed(scenario_id, record.status)},
     )
-    session.add(entry)
     session.commit()
 
 
@@ -362,12 +362,10 @@ def reset_demo_data(session: Session) -> None:
     session.commit()
     seed_agents(session)
     # Add audit entry for reset itself
-    entry = AuditLog(
-        log_id=str(uuid.uuid4()),
+    append_audit(
+        session,
         event_type="demo_reset",
         agent_id="system",
         details="Demo data reset and agents re-seeded.",
-        extra="{}",
     )
-    session.add(entry)
     session.commit()

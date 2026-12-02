@@ -103,6 +103,7 @@ class ActionRecord(SQLModel, table=True):
     risk_level: RiskLevel = RiskLevel.LOW
     requires_approval: bool = False
     approved_by: Optional[str] = None
+    policy_hash: str = ""
     created_at: datetime = Field(default_factory=datetime.utcnow)
     decided_at: Optional[datetime] = None
 
@@ -123,7 +124,7 @@ class ThreatFinding(SQLModel, table=True):
 
 
 class AuditLog(SQLModel, table=True):
-    """Immutable audit trail entry for every significant event."""
+    """Tamper-evident audit trail entry (hash-chained, see gateway/audit.py)."""
     id: Optional[int] = Field(default=None, primary_key=True)
     log_id: str = Field(unique=True, index=True)
     event_type: str         # action_decided | approval_decision | demo_reset | pentest_run
@@ -132,6 +133,21 @@ class AuditLog(SQLModel, table=True):
     details: str            # human-readable summary
     extra: str = "{}"       # JSON-encoded extra context (renamed from metadata – reserved by SQLAlchemy)
     created_at: datetime = Field(default_factory=datetime.utcnow)
+    prev_hash: str = ""     # hash of the previous entry (GENESIS for the first)
+    entry_hash: str = ""    # SHA-256(prev_hash || canonical entry)
+
+
+class PolicySnapshot(SQLModel, table=True):
+    """Immutable record of every policy version the gateway has loaded."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    policy_id: str = Field(index=True)
+    version: str
+    sha256: str = Field(index=True)
+    rule_count: int = 0
+    source: str = "file"
+    loaded_at: datetime = Field(default_factory=datetime.utcnow)
+
 
 
 class ApprovalRequest(SQLModel, table=True):
@@ -144,6 +160,7 @@ class ApprovalRequest(SQLModel, table=True):
     status: str = "pending"   # pending | approved | rejected
     reviewer_note: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
+    expires_at: Optional[datetime] = None
     decided_at: Optional[datetime] = None
 
 
@@ -152,9 +169,34 @@ class ApprovalRequest(SQLModel, table=True):
 # ---------------------------------------------------------------------------
 _db_initialized = False
 
+
+def _migrate_schema() -> None:
+    """
+    Additive migrations for databases created by older versions.
+
+    ``SQLModel.metadata.create_all`` never alters an existing table, so the
+    hash-chain columns are added explicitly when an old SQLite/Postgres file
+    is opened.  Both statements are idempotent and safe to run at startup.
+    """
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    if "auditlog" not in tables:
+        return
+
+    columns = {c["name"] for c in inspector.get_columns("auditlog")}
+    with engine.begin() as connection:
+        if "prev_hash" not in columns:
+            connection.execute(text("ALTER TABLE auditlog ADD COLUMN prev_hash VARCHAR DEFAULT ''"))
+        if "entry_hash" not in columns:
+            connection.execute(text("ALTER TABLE auditlog ADD COLUMN entry_hash VARCHAR DEFAULT ''"))
+
+
 def create_db_and_tables() -> None:
     global _db_initialized
     SQLModel.metadata.create_all(engine)
+    _migrate_schema()
     _db_initialized = True
     try:
         from .demo import seed_agents

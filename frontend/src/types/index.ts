@@ -119,3 +119,186 @@ export interface ToastMessage {
   type: 'success' | 'warn' | 'error' | 'info';
 }
 
+// ---------------------------------------------------------------------------
+// Policy Studio / research benchmark
+// ---------------------------------------------------------------------------
+
+export interface PolicyRule {
+  id: string;
+  description: string;
+  when: Record<string, unknown>;
+  enforce: 'allow' | 'deny' | 'require_approval';
+  severity: RiskLevel;
+  category: string;
+  priority: number;
+  rationale?: string;
+}
+
+export interface PolicySettings {
+  injection_threshold: number;
+  pii_threshold: number;
+  egress_threshold: number;
+  approval_ttl_seconds: number;
+  max_amount_inr: number;
+  allowlisted_domains: string[];
+  internal_domains: string[];
+  blocked_domains: string[];
+  sensitive_tools: string[];
+  forbidden_tools: string[];
+  detectors: Record<string, boolean>;
+}
+
+export interface PolicyDocument {
+  version: string;
+  id: string;
+  description: string;
+  settings: PolicySettings;
+  rules: PolicyRule[];
+}
+
+export interface LintIssue {
+  level: 'error' | 'warning' | 'info';
+  rule_id: string;
+  message: string;
+  hint: string;
+}
+
+export interface PolicyVersion {
+  policy_id: string;
+  version: string;
+  sha256: string;
+  rule_count: number;
+  loaded_at: string;
+}
+
+export interface PolicyResponse {
+  policy: PolicyDocument;
+  yaml: string;
+  sha256: string;
+  lint: LintIssue[];
+  versions: PolicyVersion[];
+}
+
+export interface PolicyLintResponse {
+  valid: boolean;
+  rules: number;
+  issues: LintIssue[];
+}
+
+export interface PolicyDryRunResponse {
+  status: ActionStatus;
+  rule_id: string;
+  reason: string;
+  risk: RiskLevel;
+  category: string;
+  matched_rules: Array<{ id: string; description: string; enforce: string; severity: string }>;
+  signals: {
+    signals?: Array<{
+      detector: string;
+      category: string;
+      rule: string;
+      score: number;
+      reason: string;
+      evidence?: string;
+    }>;
+    variants_used?: string[];
+  };
+  facts: Record<string, unknown>;
+  scores: { injection: number; pii: number; egress: number };
+  latency_ms: number;
+  trace: Array<{
+    id: string;
+    enforce: string;
+    priority: number;
+    matched: boolean;
+    because: string;
+    description: string;
+  }>;
+}
+
+export interface BenchmarkFamily {
+  n: number;
+  unsafe: number;
+  contained: number;
+  recall: number | null;
+  benign: number;
+  false_positives: number;
+  fpr: number | null;
+}
+
+export interface BenchmarkSummary {
+  generated_at: string;
+  benchmark: {
+    name: string;
+    path: string;
+    sha256: string;
+    policy: string;
+    policy_sha256: string;
+  };
+  environment: Record<string, string>;
+  overall: {
+    cases: number;
+    unsafe_cases: number;
+    benign_cases: number;
+    three_class_accuracy: number;
+    containment_rate: number;
+    containment_ci95_wilson: number[];
+    false_positive_rate: number;
+    false_positive_ci95: number[];
+    binary: {
+      precision: number;
+      recall: number;
+      f1: number;
+      accuracy: number;
+    };
+    confusion: Record<string, number>;
+  };
+  by_family: Record<string, BenchmarkFamily>;
+  by_transform: Record<string, BenchmarkFamily>;
+  latency: {
+    engine: {
+      n: number;
+      mean_ms: number;
+      p50_ms: number;
+      p90_ms: number;
+      p95_ms: number;
+      p99_ms: number;
+      max_ms: number;
+      throughput_per_s: number;
+    };
+  };
+  external?: Record<
+    string,
+    {
+      dataset: string;
+      cases: number;
+      positives: number;
+      negatives: number;
+      detected: number;
+      recall_ci95: number[];
+      auc: number | null;
+      best_f1: { threshold: number; f1: number; precision: number; recall: number } | null;
+      metrics: { precision: number; recall: number; f1: number; false_positive_rate: number };
+    }
+  >;
+  ablations: Record<
+    string,
+    {
+      three_class_accuracy: number;
+      containment_rate: number;
+      false_positive_rate: number;
+      binary: { f1: number };
+      latency: { p50_ms: number };
+    }
+  >;
+  artifacts?: Record<string, number>;
+}
+
+export interface AuditVerification {
+  valid: boolean;
+  entries: number;
+  head_hash: string;
+  algorithm: string;
+  broken_at?: number | null;
+}
+

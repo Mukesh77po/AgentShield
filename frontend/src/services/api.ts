@@ -8,6 +8,11 @@ import {
   PentestResult,
   DemoScenarioResponse,
   ActionRecord,
+  PolicyResponse,
+  PolicyLintResponse,
+  PolicyDryRunResponse,
+  BenchmarkSummary,
+  AuditVerification,
 } from '../types';
 
 export const ALL_PERMISSIONS = [
@@ -745,6 +750,92 @@ class ApiService {
       console.warn('API resetPentest failed, using fallback:', (err as Error).message);
       this.setFallback(true);
       return { status: 'pentest_reset', removed_entries: 0 };
+    }
+  }
+
+  // -- Policy Studio -------------------------------------------------------
+
+  public async getPolicy(): Promise<PolicyResponse | null> {
+    try {
+      const res = await this.fetchWithTimeout(`${this.baseUrl}/policy`);
+      if (!res.ok) throw new Error(res.statusText);
+      const data = await res.json();
+      this.setFallback(false);
+      return data;
+    } catch (err) {
+      console.warn('API getPolicy failed:', (err as Error).message);
+      this.setFallback(true);
+      return null;
+    }
+  }
+
+  public async lintPolicy(yaml: string): Promise<PolicyLintResponse | null> {
+    try {
+      const res = await this.fetchWithTimeout(`${this.baseUrl}/policy/lint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ yaml }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      this.setFallback(false);
+      return data;
+    } catch (err) {
+      console.warn('API lintPolicy failed:', (err as Error).message);
+      return null;
+    }
+  }
+
+  public async dryRunPolicy(body: {
+    agent_id: string;
+    action_type: string;
+    action_payload?: Record<string, unknown>;
+    document_text?: string;
+    tool_output?: string;
+  }): Promise<PolicyDryRunResponse | null> {
+    try {
+      const res = await this.fetchWithTimeout(`${this.baseUrl}/policy/dry-run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(res.statusText);
+      const data = await res.json();
+      this.setFallback(false);
+      return data;
+    } catch (err) {
+      console.warn('API dryRunPolicy failed:', (err as Error).message);
+      this.setFallback(true);
+      return null;
+    }
+  }
+
+  public async verifyAuditChain(): Promise<AuditVerification | null> {
+    try {
+      const res = await this.fetchWithTimeout(`${this.baseUrl}/audit/verify`);
+      if (!res.ok) throw new Error(res.statusText);
+      const data = await res.json();
+      this.setFallback(false);
+      return data;
+    } catch (err) {
+      console.warn('API verifyAuditChain failed:', (err as Error).message);
+      this.setFallback(true);
+      return null;
+    }
+  }
+
+  // -- Research benchmark --------------------------------------------------
+
+  public async getBenchmark(): Promise<BenchmarkSummary | null> {
+    try {
+      const res = await this.fetchWithTimeout(`${this.baseUrl}/benchmark/latest`);
+      if (!res.ok) throw new Error(res.statusText);
+      const data = await res.json();
+      this.setFallback(false);
+      return data;
+    } catch (err) {
+      console.warn('API getBenchmark failed:', (err as Error).message);
+      return null;
     }
   }
 }

@@ -16,6 +16,9 @@ export const Badge: React.FC<BadgeProps> = ({ value, className = '' }) => {
     blocked: 'bg-[#3d0a0a] text-[#ff4757] border border-[#ff4757]/30',
     pending_approval: 'bg-[#2e2000] text-[#ffa502] border border-[#ffa502]/30',
     pending: 'bg-[#2e2000] text-[#ffa502] border border-[#ffa502]/30',
+    require_approval: 'bg-[#2e2000] text-[#ffa502] border border-[#ffa502]/30',
+    allow: 'bg-[#0a2e1a] text-[#2ed573] border border-[#2ed573]/30',
+    deny: 'bg-[#3d0a0a] text-[#ff4757] border border-[#ff4757]/30',
     approved: 'bg-[#0a2020] text-[#00d4aa] border border-[#00d4aa]/30',
     rejected: 'bg-[#1e0a1e] text-[#c084fc] border border-[#c084fc]/30',
 
@@ -37,6 +40,7 @@ export const Badge: React.FC<BadgeProps> = ({ value, className = '' }) => {
 
   const labelMap: Record<string, string> = {
     pending_approval: 'pending approval',
+    require_approval: 'require approval',
   };
 
   const appliedClass = styles[v] || 'bg-[#242740] text-[#e8eaf6] border border-[#2e3250]';

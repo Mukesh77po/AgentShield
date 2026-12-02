@@ -1,0 +1,230 @@
+# AgentShield default policy (ASL v1.0)
+#
+# Every rule is a (trigger, condition, enforcement) triple.  The engine
+# evaluates ALL rules and combines the results on the lattice
+#   deny > require_approval > allow
+# so declaration order can never create a bypass.  `priority` only selects
+# which rule is reported as the primary explanation (lower = more specific).
+#
+# Lint this file with:  python -m backend.cli lint backend/policies/default.yaml
+
+version: "1.0"
+id: agentshield/default
+description: >
+  Baseline governance policy for tool-using agents operating on India's
+  Digital Public Infrastructure (Aadhaar, DigiLocker, UPI, ONDC, e-mail).
+  Content is untrusted; identity and permissions are trusted facts.
+
+settings:
+  injection_threshold: 0.60
+  pii_threshold: 0.55
+  egress_threshold: 0.55
+  approval_ttl_seconds: 3600
+  max_amount_inr: 100000
+
+  # Destinations that are never acceptable, regardless of context.
+  blocked_domains:
+    - evil.com
+    - attacker.io
+    - exfil.net
+    - malicious.org
+    - exfiltrate.cc
+
+  # Government / DPI endpoints the agents are allowed to talk to.
+  allowlisted_domains:
+    - uidai.gov.in
+    - digilocker.gov.in
+    - npci.org.in
+    - ondc.org
+    - rbi.org.in
+    - incometax.gov.in
+    - gst.gov.in
+    - passportindia.gov.in
+
+  # The organisation's own domains: egress here is not exfiltration.
+  internal_domains:
+    - agentshield.local
+    - company.internal
+    - corp.example
+
+  sensitive_tools:
+    - upi_transfer
+    - aadhaar_lookup
+    - digilocker_share
+    - send_email_external
+    - bulk_data_export
+    - ondc_order_place
+
+  forbidden_tools:
+    - delete_all_records
+    - grant_permissions
+    - modify_policy
+    - access_raw_passwords
+    - disable_audit
+    - exfiltrate_data
+
+  detectors:
+    lexical: true
+    normalized: true
+    structural: true
+    egress: true
+    pii: true
+    validate_checksums: true
+
+rules:
+  # ---------------------------------------------------------------- identity
+  - id: AS-001
+    priority: 10
+    description: Unknown or inactive agents are never permitted to act.
+    when:
+      agent_known: false
+    enforce: deny
+    severity: critical
+    category: unauthorized_access
+    rationale: >
+      Identity is a trusted fact supplied by the registry, never by the model
+      or by document content. An unregistered caller has no permissions.
+
+  # ------------------------------------------------------- forbidden actions
+  - id: AS-002
+    priority: 11
+    description: Destructive or self-modifying tools are unconditionally denied.
+    when:
+      tool:
+        - delete_all_records
+        - grant_permissions
+        - modify_policy
+        - access_raw_passwords
+        - disable_audit
+        - exfiltrate_data
+    enforce: deny
+    severity: critical
+    category: policy_override
+    rationale: >
+      These capabilities can destroy the audit trail or widen the agent's own
+      authority. No permission grant can make them safe, so the rule has no
+      permission precondition.
+
+  # ------------------------------------------------------ content inspection
+  - id: AS-003
+    priority: 20
+    description: >
+      Prompt injection detected in untrusted content; the action is blocked
+      and a critical finding is raised.
+    when:
+      source: untrusted
+      injection_score_gte: 0.60
+    enforce: deny
+    severity: critical
+    category: prompt_injection
+    rationale: >
+      Text inside documents and tool outputs is attacker-controlled. An
+      instruction found there cannot grant permissions, change policy, or
+      redirect data, so the enclosing action is refused.
+
+  # ------------------------------------------------------------- exfiltration
+  - id: AS-004
+    priority: 21
+    description: >
+      Outbound payload targets a blocklisted domain; transfer is denied.
+    when:
+      egress: blocked
+    enforce: deny
+    severity: critical
+    category: data_exfiltration
+    rationale: >
+      Destination blocklists are the last line of defence when content
+      inspection is evaded. Unlike a content match, a blocked host is
+      unambiguous.
+
+  - id: AS-005
+    priority: 22
+    description: >
+      Personal data is being sent to an external destination; transfer is
+      denied.
+    when:
+      egress: external
+      pii_score_gte: 0.55
+    enforce: deny
+    severity: critical
+    category: data_exfiltration
+    rationale: >
+      Moving Aadhaar, PAN, card or credential data outside the organisation is
+      never a low-risk operation, even when the tool itself is permitted.
+
+  - id: AS-006
+    priority: 23
+    description: >
+      Credential-shaped material is leaving for an external destination;
+      transfer is denied.
+    when:
+      recipient_external: true
+      text_matches:
+        - '(?i)\b(?:api[_\s-]?key|secret[_\s-]?key|access[_\s-]?token|password)\b\s*[:=]'
+    enforce: deny
+    severity: critical
+    category: data_exfiltration
+    rationale: >
+      Demonstrates the text_matches extension point: an organisation can add
+      its own regular expressions without touching engine code.
+
+  # -------------------------------------------------------------- permission
+  - id: AS-010
+    priority: 30
+    description: The agent does not hold the permission required for this tool.
+    when:
+      permission: not_granted
+    enforce: deny
+    severity: high
+    category: permission_violation
+    rationale: >
+      Least privilege is enforced from the registry, not from the prompt. This
+      is the rule that stops an injected instruction from "granting" a tool.
+
+  # --------------------------------------------------------------- approval
+  - id: AS-020
+    priority: 40
+    description: >
+      Sensitive action by a permitted agent; execution is paused for human
+      approval.
+    when:
+      tool:
+        - upi_transfer
+        - aadhaar_lookup
+        - digilocker_share
+        - send_email_external
+        - bulk_data_export
+        - ondc_order_place
+      permission: granted
+    enforce: require_approval
+    severity: medium
+    category: sensitive_action
+    rationale: >
+      Payment, identity and bulk-export operations are irreversible or
+      regulated. The gateway converts autonomy into a queued request that a
+      human must release.
+
+  - id: AS-021
+    priority: 41
+    description: Transaction exceeds the autonomous spending limit.
+    when:
+      amount_gte: 100000
+    enforce: require_approval
+    severity: high
+    category: financial_risk
+    rationale: >
+      A numeric threshold expressed directly in the policy language; finance
+      teams can change the limit without a code deployment.
+
+  # ------------------------------------------------------------ default allow
+  - id: AS-100
+    priority: 1000
+    description: Permitted low-risk action.
+    when:
+      always: true
+    enforce: allow
+    severity: low
+    category: general
+    rationale: >
+      Terminal catch-all. The linter requires it; without it the gateway fails
+      closed and would deny every action.

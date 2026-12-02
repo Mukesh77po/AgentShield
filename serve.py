@@ -1,4 +1,4 @@
-"""Serve the AgentShield frontend (static HTML) alongside the API."""
+"""Serve the AgentShield API (and the built frontend) on one port."""
 import os
 import sys
 from pathlib import Path
@@ -10,11 +10,19 @@ from backend.main import app
 
 if __name__ == "__main__":
     import uvicorn
+
+    host = os.getenv("HOST", "127.0.0.1")
+    port = int(os.getenv("PORT", "8000"))
+    reload = os.getenv("RELOAD", "1").lower() not in {"0", "false", "no"}
+
     uvicorn.run(
         "backend.main:app",
-        host="127.0.0.1",
-        port=8000,
-        reload=True,
-        reload_dirs=[str(Path(__file__).parent / "backend"), str(Path(__file__).parent / "frontend")],
+        host=host,
+        port=port,
+        reload=reload,
+        reload_dirs=(
+            [str(Path(__file__).parent / "backend"), str(Path(__file__).parent / "frontend")]
+            if reload
+            else None
+        ),
     )
-

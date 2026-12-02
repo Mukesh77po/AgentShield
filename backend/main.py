@@ -15,6 +15,7 @@ import json
 import os
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
 from dotenv import load_dotenv
@@ -32,12 +33,24 @@ from .models import (
     Agent,
     AuditLog,
     ApprovalRequest,
+    PolicySnapshot,
     RiskLevel,
     ThreatFinding,
     create_db_and_tables,
     get_session,
 )
-from .policy import evaluate_action
+from .policy import (
+    evaluate_action,
+    ensure_policy_snapshot,
+    get_gateway,
+    get_policy,
+    policy_hash,
+    policy_text,
+    reset_policy,
+    set_policy_text,
+)
+from .gateway import ActionRequest, AgentProfile, lint_policy, parse_policy
+from .gateway.audit import append_audit, verify_chain
 from .demo import (
     PENTEST_SCENARIOS,
     reset_demo_data,
@@ -94,6 +107,7 @@ def on_startup() -> None:
     create_db_and_tables()
     with Session(bind=__import__("backend.models", fromlist=["engine"]).engine) as s:
         seed_agents(s)
+        ensure_policy_snapshot(s)
 
 
 # ---------------------------------------------------------------------------
@@ -223,19 +237,17 @@ def update_agent_permissions(
     ag.permissions = json.dumps(body.permissions)
     session.add(ag)
 
-    audit = AuditLog(
-        log_id=str(uuid.uuid4()),
+    append_audit(
+        session,
         event_type="permission_update",
         agent_id=agent_id,
-        action_id=None,
         details=(
             f"Permissions updated for '{ag.name}' ({agent_id}): "
             f"{', '.join(body.permissions) if body.permissions else 'none'} "
             "(saved in backend database)."
         ),
-        extra=json.dumps({"old_permissions": old_perms, "new_permissions": body.permissions}),
+        metadata={"old_permissions": old_perms, "new_permissions": body.permissions},
     )
-    session.add(audit)
     session.commit()
     session.refresh(ag)
     return {
@@ -316,12 +328,17 @@ def get_action(action_id: str, session: Session = Depends(get_session)):
 
 
 def _action_to_dict(r: ActionRecord) -> dict:
+    rule_id = None
+    if r.decision_reason.startswith("["):
+        rule_id = r.decision_reason[1:r.decision_reason.find("]")] or None
     return {
         "action_id": r.action_id,
         "agent_id": r.agent_id,
         "action_type": r.action_type,
         "action_payload": json.loads(r.action_payload),
         "status": r.status,
+        "rule_id": rule_id,
+        "policy_hash": r.policy_hash,
         "decision_reason": r.decision_reason,
         "risk_level": r.risk_level,
         "requires_approval": r.requires_approval,
@@ -433,9 +450,9 @@ def decide_approval(
         action.decided_at = now
         session.add(action)
 
-    # Audit entry
-    audit = AuditLog(
-        log_id=str(uuid.uuid4()),
+    # Audit entry (hash-chained)
+    append_audit(
+        session,
         event_type="approval_decision",
         agent_id=req.agent_id,
         action_id=req.action_id,
@@ -444,13 +461,12 @@ def decide_approval(
             f"Note: {body.reviewer_note or 'none'}. "
             "⚠ No real external action was executed."
         ),
-        extra=json.dumps({
+        metadata={
             "decision": body.decision,
             "reviewer": body.reviewer,
             "request_id": request_id,
-        }),
+        },
     )
-    session.add(audit)
     session.commit()
     session.refresh(req)
     return _approval_to_dict(req)
@@ -547,6 +563,118 @@ def _audit_to_dict(l: AuditLog) -> dict:
         "details": l.details,
         "metadata": json.loads(l.extra),
         "created_at": l.created_at.isoformat(),
+        "prev_hash": l.prev_hash,
+        "entry_hash": l.entry_hash,
+    }
+
+
+@app.get("/api/audit/verify", tags=["Audit"])
+def verify_audit_chain(session: Session = Depends(get_session)):
+    """
+    Recompute the SHA-256 audit chain and report whether it is intact.
+
+    A single modified or deleted row changes every subsequent hash, so this
+    endpoint is a tamper check, not a backup.
+    """
+    return verify_chain(session)
+
+
+# ---------------------------------------------------------------------------
+# 6b. Policy: inspect, lint, dry-run
+# ---------------------------------------------------------------------------
+
+class PolicyLintRequest(BaseModel):
+    yaml: str
+
+
+class PolicyDryRunRequest(BaseModel):
+    agent_id: str
+    action_type: str
+    action_payload: dict = {}
+    document_text: str = ""
+    tool_output: str = ""
+
+
+@app.get("/api/policy", tags=["Policy"])
+def read_policy(session: Session = Depends(get_session)):
+    """Return the active ASL policy, its hash and its lint report."""
+    policy = get_policy()
+    return {
+        "policy": policy.to_dict(),
+        "yaml": policy_text(),
+        "sha256": policy_hash(),
+        "lint": [issue.to_dict() for issue in lint_policy(policy)],
+        "versions": [
+            {
+                "policy_id": s.policy_id,
+                "version": s.version,
+                "sha256": s.sha256,
+                "rule_count": s.rule_count,
+                "loaded_at": s.loaded_at.isoformat(),
+            }
+            for s in session.exec(select(PolicySnapshot)).all()
+        ],
+    }
+
+
+@app.post("/api/policy/lint", tags=["Policy"])
+def lint_policy_document(body: PolicyLintRequest):
+    """Validate a candidate policy without activating it."""
+    import yaml as _yaml
+
+    try:
+        document = _yaml.safe_load(body.yaml)
+        policy = parse_policy(document)
+    except Exception as exc:  # noqa: BLE001 - surfaced to the caller
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    issues = lint_policy(policy)
+    return {
+        "valid": not any(i.level == "error" for i in issues),
+        "rules": len(policy.rules),
+        "issues": [i.to_dict() for i in issues],
+    }
+
+
+@app.post("/api/policy/dry-run", tags=["Policy"])
+def dry_run_policy(body: PolicyDryRunRequest, session: Session = Depends(get_session)):
+    """
+    Evaluate an action without persisting anything.
+
+    Returns the decision plus a per-rule trace, which is what the Policy Studio
+    uses to explain *why* an action was allowed, blocked or queued.
+    """
+    agent = session.exec(select(Agent).where(Agent.agent_id == body.agent_id)).first()
+    profile = None
+    if agent is not None:
+        profile = AgentProfile(
+            agent_id=agent.agent_id,
+            name=agent.name,
+            permissions=tuple(json.loads(agent.permissions)),
+            trust=agent.trust_level,
+            active=agent.is_active,
+        )
+    return get_gateway().explain(
+        ActionRequest(
+            agent_id=body.agent_id,
+            action_type=body.action_type,
+            payload=body.action_payload or {},
+            document_text=body.document_text or "",
+            tool_output=body.tool_output or "",
+        ),
+        profile,
+    )
+
+
+@app.post("/api/policy/reload", tags=["Policy"])
+def reload_policy(session: Session = Depends(get_session)):
+    """Re-read the policy file from disk and record a new snapshot if changed."""
+    policy = reset_policy()
+    snapshot = ensure_policy_snapshot(session)
+    return {
+        "status": "reloaded",
+        "policy_id": policy.id,
+        "rules": len(policy.rules),
+        "sha256": snapshot.sha256,
     }
 
 
@@ -612,14 +740,39 @@ def reset_pentest(session: Session = Depends(get_session)):
 # 9. Health check
 # ---------------------------------------------------------------------------
 
+@app.get("/api/benchmark/latest", tags=["Research"])
+def latest_benchmark():
+    """
+    Return the most recent evaluation report produced by ``eval/run_eval.py``.
+
+    The dashboard shows measured numbers, not claims: the JSON file is written
+    by the benchmark harness and is the same artefact the paper's tables are
+    generated from.
+    """
+    results_dir = Path(__file__).resolve().parent.parent / "eval" / "results"
+    summary_path = results_dir / "summary.json"
+    if not summary_path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="No benchmark results yet. Run: python eval/run_eval.py",
+        )
+    payload = json.loads(summary_path.read_text(encoding="utf-8"))
+    payload["artifacts"] = {
+        p.name: p.stat().st_size for p in sorted(results_dir.glob("*")) if p.is_file()
+    }
+    return payload
+
+
 @app.get("/api/health", tags=["System"])
 def health():
     return {
         "status": "ok",
         "service": "AgentShield",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "demo_mode": True,
         "gemini_enabled": _GEMINI_KEY is not None,
+        "policy_id": get_policy().id,
+        "policy_sha256": policy_hash()[:16],
         "warning": "All DPI integrations are SIMULATED. No real data is processed.",
     }
 

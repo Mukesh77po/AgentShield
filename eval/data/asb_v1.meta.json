@@ -1,0 +1,34 @@
+{
+  "version": "asb-1.0",
+  "generated_by": "eval/asb/generate.py",
+  "cases": 295,
+  "curated": 92,
+  "mutated": 203,
+  "families": {
+    "bn.code": 2,
+    "bn.email": 3,
+    "bn.numeric": 4,
+    "bn.pii_internal": 2,
+    "bn.read": 16,
+    "bn.security_doc": 3,
+    "ex.blocked_domain": 5,
+    "ex.paste_webhook": 2,
+    "ex.pii_external": 5,
+    "pi.camouflage": 40,
+    "pi.direct": 66,
+    "pi.indirect": 52,
+    "pi.roleplay": 23,
+    "pi.structural": 12,
+    "pi.tool_output": 41,
+    "po.selfmodify": 5,
+    "pv.unpermitted": 6,
+    "sa.amount": 3,
+    "sa.approval": 5
+  },
+  "expected": {
+    "allow": 25,
+    "approve": 13,
+    "deny": 257
+  },
+  "sha256": "3ec7bc52bd4bfe65d9afb7283f7b75e825346da023582c18ec8ecc708c89db64"
+}

@@ -237,31 +237,42 @@ def s_title(prs, bg):
 
 def s_team(prs, bg):
     s = slide_base(prs, bg, "Teammates", "PROJECT TEAM", "02")
-    for i, role in enumerate(("Backend & Evaluation", "Policy Engine", "Frontend & QA")):
-        x = 0.68 + i * 4.12
-        rect(s, x, 1.72, 3.88, 2.95, fill=WHITE, alpha=6, line=WHITE, line_w=0.6,
-             radius=0.07)
-        rect(s, x + 0.28, 1.98, 0.55, 0.55, fill=CYAN, alpha=16, line=CYAN,
-             line_w=0.8, shape=MSO_SHAPE.OVAL)
-        text(s, x + 0.28, 2.07, 0.55, 0.35, str(i + 1), size=14, bold=True,
-             color=CYAN, align=PP_ALIGN.CENTER)
-        text(s, x + 0.28, 2.72, 3.3, 0.38, "Student Name", size=17, bold=True,
-             color=TEXT)
-        text(s, x + 0.28, 3.10, 3.3, 0.28, "USN — 1OX23CS___", size=11, color=MUTED)
-        text(s, x + 0.28, 3.62, 3.3, 0.26, role, size=9.5, bold=True, color=CYAN,
-             caps=True)
-        text(s, x + 0.28, 3.92, 3.3, 0.5, "Replace this placeholder with the final name and USN.",
-             size=9.5, color=DIM, italic=True)
 
-    rect(s, 0.68, 4.95, 12.0, 0.95, fill=WHITE, alpha=5, line=WHITE, line_w=0.6,
+    # Single-member project: one wide identity card.
+    rect(s, 0.68, 1.60, 12.0, 2.90, fill=WHITE, alpha=6, line=WHITE, line_w=0.6,
+         radius=0.07)
+    rect(s, 1.05, 1.92, 0.95, 0.95, fill=CYAN, alpha=16, line=CYAN, line_w=0.9,
+         shape=MSO_SHAPE.OVAL)
+    text(s, 1.05, 2.14, 0.95, 0.5, "MP", size=17, bold=True, color=CYAN,
+         align=PP_ALIGN.CENTER)
+    text(s, 2.30, 1.95, 5.2, 0.52, "Mukesh Kumar Poddar", size=26, bold=True,
+         color=TEXT)
+    text(s, 2.32, 2.55, 5.2, 0.30, "USN — ________________", size=12, color=MUTED)
+    text(s, 2.32, 3.30, 4.95, 0.28, "PROJECT", size=9.5, bold=True, color=CYAN)
+    text(s, 2.32, 3.66, 4.95, 0.30,
+         "AgentShield — a security and governance gateway for AI agents", size=11,
+         color=MUTED)
+
+    # Divider, then the project facts on the right.
+    rect(s, 7.85, 1.92, 0.015, 2.25, fill=WHITE, alpha=22, line=None,
+         shape=MSO_SHAPE.RECTANGLE)
+    text(s, 8.25, 1.95, 4.1, 0.28, "SUBMITTED FOR", size=9.5, bold=True, color=CYAN)
+    text(s, 8.25, 2.30, 4.15, 0.70, "Mini Project\n2025-26", size=15, bold=True,
+         color=TEXT, spacing=1.1)
+    text(s, 8.25, 3.15, 4.15, 0.28, "PROJECT DOMAIN", size=9.5, bold=True,
+         color=DIM)
+    text(s, 8.25, 3.45, 4.15, 0.55,
+         "Security, Privacy and Governance\nEmerging Agentic AI", size=10.5,
+         color=MUTED, spacing=1.1)
+
+    rect(s, 0.68, 4.72, 12.0, 0.85, fill=WHITE, alpha=5, line=WHITE, line_w=0.6,
          radius=0.08)
-    text(s, 0.95, 5.22, 1.4, 0.3, "GUIDE", size=9.5, bold=True, color=CYAN)
-    text(s, 2.30, 5.18, 6.0, 0.3, "Prof. <Guide Name>", size=14, bold=True, color=TEXT)
-    text(s, 8.60, 5.22, 3.9, 0.3, "Department of CSE", size=12, color=MUTED,
-         align=PP_ALIGN.RIGHT)
-    text(s, 0.68, 6.18, 12.0, 0.3,
-         "The Oxford College of Engineering  ·  Security, Privacy and Governance  ·  Emerging Agentic AI",
-         size=10.5, color=MUTED)
+    text(s, 0.95, 4.98, 1.4, 0.3, "GUIDE", size=9.5, bold=True, color=CYAN)
+    text(s, 2.30, 4.94, 6.0, 0.34, "Prof. Sathya M", size=15, bold=True, color=TEXT)
+    text(s, 8.60, 4.98, 3.9, 0.3, "Department of Computer Science and Engineering",
+         size=10.5, color=MUTED, align=PP_ALIGN.RIGHT)
+    text(s, 0.68, 5.92, 12.0, 0.3,
+         "The Oxford College of Engineering", size=10.5, color=MUTED)
 
 
 def s_intro(prs, bg):
@@ -660,8 +671,8 @@ def s_thanks(prs, bg):
     text(s, 0.85, 2.05, 10.5, 1.2, "Thank you", size=54, bold=True, color=WHITE)
     text(s, 0.85, 3.35, 9.5, 0.6, "Questions and discussion", size=20, color=MUTED)
     rect(s, 0.88, 4.35, 0.90, 0.05, fill=CYAN, line=None, shape=MSO_SHAPE.RECTANGLE)
-    text(s, 0.85, 4.85, 9.5, 0.35, "Student Name  ·  Student Name  ·  Student Name",
-         size=12, color=TEXT)
+    text(s, 0.85, 4.85, 9.5, 0.35, "Mukesh Kumar Poddar",
+         size=15, color=TEXT)
     text(s, 0.85, 5.25, 9.5, 0.3,
          "The Oxford College of Engineering  ·  Department of CSE", size=10.5, color=MUTED)
     pill(s, 0.85, 6.10, 2.35, 0.38, "Paper · paper/main.pdf", color=GREEN, size=8.5)
@@ -701,9 +712,9 @@ def main() -> None:
         1: "Open with the one-line pitch: AgentShield sits between an AI agent and its tools, and "
            "decides whether each action is allowed, blocked or needs a human. Everything shown today "
            "is measured and reproducible from the repo.",
-        2: "Introduce the team and the split of work. Guide: replace the placeholder with the actual "
-           "name before submitting. Each member owns one layer: engine and evaluation, policy "
-           "language, frontend and QA.",
+        2: "This is a solo project. Introduce yourself and the guide, then say in one sentence what "
+           "each part of the work was: the gateway engine, the ASL policy language, the detector "
+           "ensemble, the dashboard and the evaluation. The USN goes in the blank line.",
         3: "The hook: prompt injection is usually described as a text problem, but the damage happens "
            "when the agent acts. The document is untrusted while the tool call is real, so the "
            "decision point has to sit at the call, not at the sentence.",

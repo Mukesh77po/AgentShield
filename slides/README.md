@@ -24,9 +24,8 @@ run) before regenerating the deck.
 
 ## Fill in before submitting
 
-- **Slide 2 (Teammates)** — replace the three `Student Name` / `USN` placeholders
-  and `Prof. <Guide Name>`.
-- **Slide 15 (Thank you)** — replace the three `Student Name` placeholders.
+- **Slide 2 (Teammates)** — add your USN on the blank line (`USN — ________________`).
+  The name and guide are already set. Project title and guide/college details are final.
 
 Everything else is final. Speaker notes are attached to every slide (View →
 Notes Page, or the presenter view) with a talking track for each one.

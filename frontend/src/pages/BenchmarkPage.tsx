@@ -152,7 +152,7 @@ export const BenchmarkPage: React.FC<BenchmarkPageProps> = ({ showToast }) => {
             />
             <StatCard
               label="Throughput"
-              value={`${num(latency?.throughput_per_s, 0)}/s`}
+              value={`${latency?.throughput_per_s == null ? '-' : Math.floor(latency.throughput_per_s)}/s`}
               hint="single CPU core, no network"
               accent="text-[#6c63ff]"
               icon={<Gauge size={14} />}

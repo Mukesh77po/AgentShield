@@ -518,12 +518,16 @@ def s_screenshots(prs, bg):
     ]
     for i, (name, title, caption) in enumerate(items):
         x = 0.68 + i * 6.18
-        rect(s, x, 1.32, 5.95, 4.35, fill=WHITE, alpha=5, line=WHITE, line_w=0.6,
+        rect(s, x, 1.30, 5.95, 4.12, fill=WHITE, alpha=5, line=WHITE, line_w=0.6,
              radius=0.05)
-        s.shapes.add_picture(str(ASSETS / name), Inches(x + 0.10), Inches(1.42),
-                             width=Inches(5.75))
-        text(s, x + 0.14, 5.78, 5.6, 0.28, title, size=12, bold=True, color=TEXT)
-        text(s, x + 0.14, 6.10, 5.6, 0.55, caption, size=9.8, color=MUTED, spacing=1.0)
+        # Screenshots are 1250x875 (10:7); fit them to the frame width exactly.
+        s.shapes.add_picture(str(ASSETS / name), Inches(x + 0.115), Inches(1.375),
+                             width=Inches(5.72))
+        text(s, x + 0.14, 5.52, 5.6, 0.28, title, size=12, bold=True, color=TEXT)
+        text(s, x + 0.14, 5.82, 5.6, 0.35, caption, size=9.8, color=MUTED, spacing=1.0)
+    text(s, 0.68, 6.45, 12.0, 0.45,
+         "Both views call the same API the evaluation harness writes to — the dashboard cannot show a number the benchmark did not produce.",
+         size=10.5, color=MUTED, italic=True)
 
 
 def s_results(prs, bg):

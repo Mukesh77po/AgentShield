@@ -1,0 +1,18 @@
+# Render blueprint: one-click deploy of the demo from the repository.
+# Dashboard -> New -> Blueprint -> pick this repo. No local Docker needed;
+# Render builds the Dockerfile on its side.
+services:
+  - type: web
+    name: agentshield
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: RELOAD
+        value: "0"
+      - key: HOST
+        value: "0.0.0.0"
+      # The demo database is SQLite on the container disk. It resets on every
+      # deploy or restart, which is fine for a walkthrough.

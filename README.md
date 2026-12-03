@@ -97,6 +97,20 @@ python serve.py
 
 Open <http://localhost:8000>. API docs: <http://localhost:8000/docs>.
 
+### Running the demo in one command
+
+```powershell
+.\demo.ps1              # local server + a public https URL
+.\demo.ps1 -LocalOnly   # local only, no tunnel
+```
+
+The script frees port 8000, starts the server, opens a Cloudflare quick tunnel
+and prints both URLs. It is safe to re-run. The tunnel adds roughly 1.5 s per
+request because of the round trip to the Cloudflare edge — the app itself
+answers in 5-30 ms, so for a live walkthrough use `http://127.0.0.1:8000` and
+keep the public URL only for people joining remotely. For a URL that survives
+this machine sleeping, use the Render blueprint in `render.yaml`.
+
 Development mode (Vite HMR + proxy to port 8000):
 
 ```bash
@@ -244,6 +258,11 @@ docker run -p 8000:8000 agentshield
 `/api/*` to the FastAPI service. Set `DATABASE_URL` to a hosted Postgres instance (Neon or
 Supabase); without it the app falls back to local SQLite, which does not persist on serverless.
 `GEMINI_API_KEY` is optional and never used for enforcement.
+
+**Render** — `render.yaml` is a blueprint that builds the Dockerfile on Render's side, so no local
+Docker daemon is required. Dashboard → New → Blueprint → pick this repository. The free plan sleeps
+after inactivity, so the first request after a quiet period takes about a minute to wake; the demo
+state is SQLite on the container disk and resets on redeploy.
 
 ---
 
